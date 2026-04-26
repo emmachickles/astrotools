@@ -30,6 +30,15 @@ from .binary_system import (
     roche_lobe_radius,
     secondary_rv_semiamplitude,
 )
+from .koester import (
+    KoesterModel,
+    build_grid_index,
+    download_koester,
+    koester_flambda_at_g,
+    koester_flambda_for_target,
+    list_available,
+    load_koester,
+)
 from .spectral_analysis import (
     BJDConvert,
     clip_outliers,
@@ -51,7 +60,14 @@ from .spectral_analysis import (
 
 __all__ = [
     "BJDConvert",
+    "KoesterModel",
     "apply_broadening",
+    "build_grid_index",
+    "download_koester",
+    "koester_flambda_at_g",
+    "koester_flambda_for_target",
+    "list_available",
+    "load_koester",
     "broadening",
     "calculate_logg",
     "calculate_radius",
