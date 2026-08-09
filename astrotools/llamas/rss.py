@@ -81,7 +81,11 @@ def load_rss_arm(path: str, arm: str | None = None) -> RSSArm:
         def img(name):
             return h[name].data.astype(float) if name in names else None
 
+        # The rs-dev branch renames the sky-subtracted plane FLUX -> SKYSUB
+        # (and reorders the HDUs); accept either so both reductions load.
         flux = img("FLUX")
+        if flux is None:
+            flux = img("SKYSUB")
         wave = img("WAVE")
         header = h[0].header.copy()
         benchside = None

@@ -50,11 +50,15 @@ def _pixmap_hdu(extdir, color, bench, side):
 def qa_figure(green_rss, source_fiber=None, title=None, out=None):
     """QA panel for the exposure whose green RSS is ``green_rss``."""
     extdir = os.path.dirname(green_rss)
-    base = green_rss.replace("_extract_RSS_green.fits", "")
     bn = os.path.basename(green_rss)
-    rawstem = bn.split("_mef_flat")[0] + "_mef.fits"
-    rawmef = (glob.glob(f"{RAW}/*/{rawstem}") or [None])[0]
-    wlpath = base + "_whitelight.fits"
+    # Companion files are found by EXPOSURE PREFIX (LLAMAS_<date>_<time>) so this
+    # works for both the original naming ("..._SCI22_mef_flat_corrected_extract_RSS_green")
+    # and the rs-dev naming ("..._RSS_green").
+    prefix = "_".join(bn.split("_")[:3])
+    rawmef = (sorted(glob.glob(f"{RAW}/*/{prefix}*_mef.fits")) or [None])[0]
+    # "..._whitelight.fits" (original) or "..._whitelight_fullpipeline.fits" (rs-dev)
+    wl = sorted(glob.glob(f"{extdir}/{prefix}*whitelight*.fits"))
+    wlpath = wl[0] if wl else green_rss.replace("_extract_RSS_green.fits", "") + "_whitelight.fits"
 
     rss = {a: load_rss_arm(green_rss.replace("_green.fits", f"_{a}.fits")) for a in ("blue", "green", "red")
            if os.path.exists(green_rss.replace("_green.fits", f"_{a}.fits"))}
@@ -91,15 +95,21 @@ def qa_figure(green_rss, source_fiber=None, title=None, out=None):
             ax.text(0.5, 0.5, f"uniform = {np.nanmedian(data):.2f}\n(no pixel-flat correction\napplied for this benchside)",
                     ha="center", va="center", transform=ax.transAxes, color="white", fontsize=8)
             return
-        if flat:  # real flat ~1.0 — tight robust range so the % structure is visible
-            med = np.nanmedian(v); mad = 1.4826 * np.nanmedian(np.abs(v - med)) or 0.02 * (abs(med) or 1)
-            lo, hi = med - 4 * mad, med + 4 * mad
+        if flat:
+            # A real pixel flat sits near 1.0 with most pixels EXACTLY 1.0, so a
+            # MAD-based range collapses. Use wide percentiles to reveal the structure.
+            lo, hi = np.nanpercentile(v, [1, 99])
+            if hi - lo < 1e-6:
+                lo, hi = np.nanmin(v), np.nanmax(v)
         else:
             lo, hi = _norm(data)
         im = ax.imshow(data, origin="lower", cmap=cmap, vmin=lo, vmax=hi)
         if flat:
             from matplotlib import ticker
-            ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.02, format=ticker.FormatStrFormatter("%.2f"))
+            cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.02,
+                                    format=ticker.FormatStrFormatter("%.3f"))
+            cb.ax.tick_params(labelsize=7)
+            ax.set_xlabel(f"range {np.nanmin(v):.2f}-{np.nanmax(v):.2f}", fontsize=7)
 
     imshow(fig.add_subplot(gs[0, 0]), raw2d, f"1. Raw 2D (green {bs})")
     imshow(fig.add_subplot(gs[0, 1]), pix, f"2. Pixel flat ({bs})", cmap="magma", flat=True)
@@ -129,7 +139,8 @@ def qa_figure(green_rss, source_fiber=None, title=None, out=None):
     axs.set_xlim(3400, 9800); axs.set_xlabel("wavelength [Å]"); axs.set_ylabel("raw counts")
     axs.set_title("5. Extracted raw-counts spectrum (source fibre; no sky subtraction)", fontsize=9)
 
-    fig.suptitle(title or f"{os.path.basename(base)}  (source fibre {source_fiber}, benchside {bs})", fontsize=11, y=1.0)
+    fig.suptitle(title or f"{bn.replace('.fits', '')}  (source fibre {source_fiber}, benchside {bs})",
+                 fontsize=11, y=1.0)
     plt.tight_layout()
     if out:
         plt.savefig(out, dpi=130, bbox_inches="tight"); print("wrote", out)
