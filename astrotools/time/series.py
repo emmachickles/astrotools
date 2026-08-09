@@ -100,3 +100,90 @@ def bin_phase_folded_data(
         "flux": binned[:, 1],
         "flux_err": binned[:, 2],
     }
+
+
+def center_eclipse_phases(phases, flux, n_bins=50):
+    """Shift phases so the deepest bin (eclipse minimum) is at phase 0.
+
+    Parameters
+    ----------
+    phases : array-like
+        Phase values in [0, 1).
+    flux : array-like
+        Corresponding flux values.
+    n_bins : int
+        Number of bins for finding the minimum.
+
+    Returns
+    -------
+    ndarray
+        Shifted phases in [0, 1).
+    """
+    phases = np.asarray(phases)
+    flux = np.asarray(flux)
+    edges = np.linspace(0, 1, n_bins + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    bin_f = np.full(n_bins, np.nan)
+    for i in range(n_bins):
+        m = (phases >= edges[i]) & (phases < edges[i + 1])
+        if m.sum() >= 3:
+            bin_f[i] = np.median(flux[m])
+    if np.all(np.isnan(bin_f)):
+        return phases
+    shift = centers[np.nanargmin(bin_f)]
+    return (phases - shift) % 1.0
+
+
+def bin_phase_curve(phases, flux, flux_err=None, n_bins=100, n_cycles=3):
+    """Bin a phase-folded light curve.
+
+    Parameters
+    ----------
+    phases : array-like
+        Phase values in [0, 1).
+    flux : array-like
+        Flux values.
+    flux_err : array-like or None
+        Flux uncertainties.  If provided, uses inverse-variance weighting.
+    n_bins : int
+        Number of phase bins per cycle.
+    n_cycles : int
+        Number of repeated cycles (1 or 3).
+
+    Returns
+    -------
+    bin_centers, bin_flux, bin_err : ndarray
+        Binned phase curve tiled over *n_cycles* cycles.
+    """
+    phases = np.asarray(phases)
+    flux = np.asarray(flux)
+    edges = np.linspace(0, 1, n_bins + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    bin_f = np.full(n_bins, np.nan)
+    bin_e = np.full(n_bins, np.nan)
+
+    for i in range(n_bins):
+        m = (phases >= edges[i]) & (phases < edges[i + 1])
+        if m.sum() < 2:
+            continue
+        vals = flux[m]
+        if flux_err is not None:
+            errs = np.asarray(flux_err)[m]
+            good = (errs > 0) & np.isfinite(errs)
+            if good.sum() < 2:
+                bin_f[i] = np.median(vals)
+                bin_e[i] = np.std(vals) / np.sqrt(len(vals))
+                continue
+            w = 1.0 / errs[good] ** 2
+            bin_f[i] = np.sum(w * vals[good]) / np.sum(w)
+            bin_e[i] = 1.0 / np.sqrt(np.sum(w))
+        else:
+            bin_f[i] = np.median(vals)
+            bin_e[i] = np.std(vals) / np.sqrt(len(vals))
+
+    if n_cycles == 3:
+        centers = np.concatenate([centers - 1, centers, centers + 1])
+        bin_f = np.tile(bin_f, 3)
+        bin_e = np.tile(bin_e, 3)
+
+    return centers, bin_f, bin_e

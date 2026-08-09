@@ -39,6 +39,27 @@ from .koester import (
     list_available,
     load_koester,
 )
+from .rv_information import (
+    bouchy_per_arm,
+    bouchy_sigma_v,
+)
+from .tremblay import (
+    TremblayModel,
+    load_tremblay,
+    tremblay_flambda_for_target,
+)
+from .amcvn import (
+    DEFAULT_HE_LINES,
+    KIND_CATALOG,
+    LINES_AMCVN_LONG,
+    LINES_AMCVN_SHORT,
+    LINES_EVOLVED_CV,
+    add_gaussian_emission,
+    continuum_teff_for,
+    fwhm_kms_to_aa,
+    synthetic_amcvn_template,
+    synthetic_compact_binary_template,
+)
 from .spectral_analysis import (
     BJDConvert,
     clip_outliers,
@@ -60,14 +81,29 @@ from .spectral_analysis import (
 
 __all__ = [
     "BJDConvert",
+    "DEFAULT_HE_LINES",
+    "KIND_CATALOG",
     "KoesterModel",
+    "LINES_AMCVN_LONG",
+    "LINES_AMCVN_SHORT",
+    "LINES_EVOLVED_CV",
+    "add_gaussian_emission",
     "apply_broadening",
+    "continuum_teff_for",
+    "fwhm_kms_to_aa",
+    "synthetic_amcvn_template",
+    "synthetic_compact_binary_template",
+    "bouchy_per_arm",
+    "bouchy_sigma_v",
     "build_grid_index",
     "download_koester",
     "koester_flambda_at_g",
     "koester_flambda_for_target",
     "list_available",
     "load_koester",
+    "load_tremblay",
+    "tremblay_flambda_for_target",
+    "TremblayModel",
     "broadening",
     "calculate_logg",
     "calculate_radius",

@@ -147,3 +147,62 @@ def load_lightcurve(source_id, tess_dir=None, normalize=True):
                 flux_err = flux_err / abs(median)
 
     return {"time": time, "flux": flux, "flux_err": flux_err}
+
+
+def load_tess_lc(tic_id: int, tess_dir=None) -> dict | None:
+    """Load TESS light curve from local FFI extractions by TIC ID.
+
+    Returns raw (un-normalized) per-segment data so that preprocessing
+    can normalize, clip, and detrend each segment independently.
+
+    Parameters
+    ----------
+    tic_id : int
+        TIC ID of the target.
+    tess_dir : str or Path, optional
+        Root directory for TESS FFI data.  Defaults to the machine-specific
+        path from ``astrotools.config``.
+
+    Returns
+    -------
+    dict or None
+        ``{"segments": [{"time": ..., "flux": ..., "sector": ...}, ...]}``
+        or ``None`` if no data found.
+    """
+    tess_root = Path(get_tess_dir(tess_dir))
+    segments: list[dict] = []
+    for sector_dir in sorted(tess_root.glob("s0*")):
+        lc_dir = sector_dir / f"{sector_dir.name}-lc"
+        if not lc_dir.exists():
+            continue
+        for id_file in sorted(lc_dir.glob("id-*.npy")):
+            stem = id_file.stem  # e.g. "id-1-1"
+            suffix = stem.replace("id-", "")  # "1-1"
+            ids = np.load(id_file)
+            tic_str = str(tic_id)
+            if ids.dtype.kind in ("U", "S", "O"):
+                mask = ids == tic_str
+            else:
+                mask = ids == tic_id
+            if not mask.any():
+                continue
+            idx = np.where(mask)[0][0]
+            ts_file = lc_dir / f"ts-{suffix}.npy"
+            lc_file = lc_dir / f"lc-{suffix}.npy"
+            if not ts_file.exists() or not lc_file.exists():
+                continue
+            ts = np.load(ts_file)
+            lc = np.load(lc_file)
+            if lc.ndim == 2 and idx < lc.shape[0]:
+                flux = lc[idx]
+                good = np.isfinite(flux) & (flux > 0)
+                if good.sum() > 10:
+                    segments.append({
+                        "time": ts[good],
+                        "flux": flux[good],
+                        "sector": sector_dir.name,
+                    })
+
+    if not segments:
+        return None
+    return {"segments": segments}

@@ -12,7 +12,9 @@ import pandas as pd
 from .config import atlas_data_path, iter_lightcurve_files
 from ..time.series import bjd_convert
 
-# Column indices in the raw ATLAS light-curve files (mirrors atlas-quicklook).
+# Column indices in the raw ATLAS forced-photometry text output (public
+# ATLAS server format, 20 columns). See the "Output Description" section
+# at https://fallingstar-data.com/forcedphot/.
 ATLAS_COLS = {
     "mjd": 0,
     "m": 1,
@@ -35,6 +37,38 @@ ATLAS_COLS = {
     "sky": 18,
     "obs": 19,
 }
+
+# Column indices in the private Gaia-WD ATLAS dataset (per-target files
+# keyed by Gaia DR3 source_id, 20 columns). Differs from the public
+# format: the `sky` column is absent, and `source_id` is appended.
+# Present on hypernova (/data2/ATLAS/WDs/) and engaging
+# (/orcd/data/kburdge/001/ATLAS/ATLAS_Lightcurves/).
+WD_COLS = {
+    "mjd": 0,
+    "m": 1,
+    "dm": 2,
+    "ujy": 3,
+    "dujy": 4,
+    "filter": 5,
+    "err": 6,
+    "chi_n": 7,
+    "ra": 8,
+    "dec": 9,
+    "x": 10,
+    "y": 11,
+    "maj": 12,
+    "min": 13,
+    "phi": 14,
+    "apfit": 15,
+    "mag5sig": 16,
+    "pa_deg": 17,
+    "obs": 18,
+    "source_id": 19,
+}
+
+# Columns shared by both schemas at identical indices (0..17). Quality-cut
+# columns all live here, so neither schema needs special-casing.
+_SHARED_COLS = {k: v for k, v in ATLAS_COLS.items() if v <= 17}
 
 # ── HDF5 index cache ────────────────────────────────────────────────────────
 
@@ -184,19 +218,49 @@ def choose_random_lightcurve(
     return rng.choice(files)
 
 
-def load_lightcurve(source, atlas_dir=None):
+def load_lightcurve(
+    source,
+    atlas_dir=None,
+    *,
+    bjd: bool = True,
+    include_quality_cols: bool = False,
+):
     """Load a single ATLAS light curve into numpy arrays.
 
     If *source* is a string or integer Gaia ID and an ATLAS HDF5 file is
-    available, the light curve is read from HDF5 (fast).  Otherwise (or if the
-    source is not found in HDF5) the original text-file path is used.
+    available, the light curve is read from HDF5 (fast).  Otherwise (or if
+    the source is not found in HDF5) the original text-file path is used.
 
-    Returns a dictionary with ``time``, ``flux``, ``flux_err``, ``filter``,
-    ``ra``, ``dec``, or ``None`` on failure.
+    Parameters
+    ----------
+    source : int | str | Path
+        Gaia DR3 source_id or path to a per-target text file.
+    atlas_dir : str | Path | None
+        ATLAS root override (text-file path only).
+    bjd : bool, default True
+        If True, the returned ``time`` array is BJD, converted from MJD with
+        a 30 s exposure-midpoint correction. If False, raw MJD is returned
+        (no barycentric correction).
+    include_quality_cols : bool, default False
+        If True, skip the HDF5 path (which lacks these columns) and read
+        from text so the returned dict also contains ``err``, ``chi_n``,
+        ``x``, ``y``, ``maj``, ``min``, ``apfit``, ``mag5sig`` — the columns
+        needed to apply ATLAS's per-row quality cuts.
+
+    Returns
+    -------
+    dict or None
+        Keys always present: ``time``, ``flux``, ``flux_err``, ``mag``,
+        ``mag_err``, ``filter``, ``ra``, ``dec``, ``path``. When
+        ``include_quality_cols=True``, also: ``err``, ``chi_n``, ``x``, ``y``,
+        ``maj``, ``min``, ``apfit``, ``mag5sig``. Returns None on failure.
     """
 
     # ── try HDF5 for non-Path sources ────────────────────────────────────
-    if not isinstance(source, Path):
+    # HDF5 lacks the quality-cut columns, so we skip it when those are
+    # requested. We also skip it when bjd=False because the HDF5 path
+    # always emits BJD.
+    if not isinstance(source, Path) and not include_quality_cols and bjd:
         try:
             source_id = int(source)
         except (ValueError, TypeError):
@@ -218,21 +282,26 @@ def load_lightcurve(source, atlas_dir=None):
     except (FileNotFoundError, pd.errors.EmptyDataError):
         return None
 
-    ra = float(df.iloc[0, ATLAS_COLS["ra"]])
-    dec = float(df.iloc[0, ATLAS_COLS["dec"]])
+    # All indices used below are in the shared 0..17 range, so the same
+    # code works against both ATLAS_COLS and WD_COLS schemas.
+    ra = float(df.iloc[0, _SHARED_COLS["ra"]])
+    dec = float(df.iloc[0, _SHARED_COLS["dec"]])
 
-    t_mjd = df.iloc[:, ATLAS_COLS["mjd"]].to_numpy(float)
-    t_mid_mjd = t_mjd + 15.0 / 86400.0  # midpoint of 30s exposure
-    t_bjd = bjd_convert(t_mid_mjd, ra, dec, date_format="mjd")
+    t_mjd = df.iloc[:, _SHARED_COLS["mjd"]].to_numpy(float)
+    if bjd:
+        t_mid_mjd = t_mjd + 15.0 / 86400.0  # midpoint of 30 s exposure
+        t_out = bjd_convert(t_mid_mjd, ra, dec, date_format="mjd")
+    else:
+        t_out = t_mjd
 
-    flux = df.iloc[:, ATLAS_COLS["ujy"]].to_numpy(float)
-    flux_err = df.iloc[:, ATLAS_COLS["dujy"]].to_numpy(float)
-    filter_col = df.iloc[:, ATLAS_COLS["filter"]].to_numpy(str)
-    mag = df.iloc[:, ATLAS_COLS["m"]].to_numpy(float)
-    mag_err = df.iloc[:, ATLAS_COLS["dm"]].to_numpy(float)
+    flux = df.iloc[:, _SHARED_COLS["ujy"]].to_numpy(float)
+    flux_err = df.iloc[:, _SHARED_COLS["dujy"]].to_numpy(float)
+    filter_col = df.iloc[:, _SHARED_COLS["filter"]].to_numpy(str)
+    mag = df.iloc[:, _SHARED_COLS["m"]].to_numpy(float)
+    mag_err = df.iloc[:, _SHARED_COLS["dm"]].to_numpy(float)
 
-    return {
-        "time": t_bjd,
+    result = {
+        "time": t_out,
         "flux": flux,
         "flux_err": flux_err,
         "mag": mag,
@@ -242,6 +311,12 @@ def load_lightcurve(source, atlas_dir=None):
         "dec": dec,
         "path": Path(path),
     }
+
+    if include_quality_cols:
+        for key in ("err", "chi_n", "x", "y", "maj", "min", "apfit", "mag5sig"):
+            result[key] = df.iloc[:, _SHARED_COLS[key]].to_numpy(float)
+
+    return result
 
 
 def plot_lightcurve(
