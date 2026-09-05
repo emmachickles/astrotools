@@ -43,3 +43,4 @@ __all__ = [
     "hot_fibre_mask",
     "smoothed_field",
 ]
+from . import calinventory  # noqa: F401

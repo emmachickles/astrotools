@@ -89,15 +89,23 @@ def qa_figure(green_rss, source_fiber=None, title=None, out=None):
         if data is None:
             ax.text(0.5, 0.5, "n/a", ha="center", va="center", transform=ax.transAxes); ax.axis("off"); return
         v = data[np.isfinite(data)]
-        if flat and (v.size == 0 or np.nanmin(data) == np.nanmax(data)):
-            # degenerate/placeholder flat (all one value) — nothing to show
-            ax.imshow(np.zeros_like(data), origin="lower", cmap=cmap, vmin=0, vmax=1)
-            ax.text(0.5, 0.5, f"uniform = {np.nanmedian(data):.2f}\n(no pixel-flat correction\napplied for this benchside)",
-                    ha="center", va="center", transform=ax.transAxes, color="white", fontsize=8)
-            return
         if flat:
-            # A real pixel flat sits near 1.0 with most pixels EXACTLY 1.0, so a
-            # MAD-based range collapses. Use wide percentiles to reveal the structure.
+            # A pixel flat may be a genuine map OR an untouched placeholder. Distinguish
+            # them by how many pixels actually differ from the median: a placeholder is
+            # ~all exactly 1.0 (no stretch, log or otherwise, can reveal absent structure).
+            med = np.nanmedian(v) if v.size else np.nan
+            frac_dev = float(np.mean(np.abs(v - med) > 1e-6)) if v.size else 0.0
+            if v.size == 0 or frac_dev < 0.05:
+                ax.imshow(np.zeros_like(data), origin="lower", cmap=cmap, vmin=0, vmax=1)
+                ax.text(0.5, 0.5,
+                        f"PLACEHOLDER flat\nmedian = {med:.3f}\n"
+                        f"only {100*frac_dev:.2f}% of pixels differ\n"
+                        f"({len(np.unique(v))} unique values)\n"
+                        f"-> no real correction applied",
+                        ha="center", va="center", transform=ax.transAxes,
+                        color="white", fontsize=8)
+                return
+            # genuine flat: stretch on the bulk of the distribution
             lo, hi = np.nanpercentile(v, [1, 99])
             if hi - lo < 1e-6:
                 lo, hi = np.nanmin(v), np.nanmax(v)
