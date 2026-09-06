@@ -143,3 +143,4 @@ __all__ = [
     "sigma_clip_outliers",
     "voigt_line_with_continuum",
 ]
+from . import phasespec  # noqa: F401
