@@ -44,3 +44,4 @@ __all__ = [
     "smoothed_field",
 ]
 from . import calinventory  # noqa: F401
+from . import results  # noqa: F401
