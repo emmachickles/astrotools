@@ -50,7 +50,7 @@ RAW_ROOT = "/data/llamas/raw"
 #: Default cache location. Deliberately on /home (git-tracked, backed up) rather
 #: than /data, which is RAID0 with no redundancy.
 DEFAULT_CSV = os.path.expanduser(
-    "~/projects/llamas-2026A-ztf-ultracompacts/reductions/calibration_inventory.csv")
+    "~/projects/llamas/calibration_inventory.csv")
 
 SAT_LEVEL = 64000.0     #: ADU at/above which a pixel counts as saturated
 SAT_MAX_PCT = 0.5       #: reject an arm above this saturated-pixel percentage
