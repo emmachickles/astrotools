@@ -45,3 +45,5 @@ __all__ = [
 ]
 from . import calinventory  # noqa: F401
 from . import results  # noqa: F401
+from . import skysub  # noqa: F401
+from . import coadd  # noqa: F401
