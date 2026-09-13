@@ -222,3 +222,118 @@ def required_exptime(line_snr_coadd, exptime_used_s, target_snr_per_bin, nphase)
     if have <= 0:
         return np.inf
     return float(exptime_used_s) * (float(target_snr_per_bin) / have) ** 2
+
+def rv_by_crosscorr(waves, fluxes, line0, template_w=None, template_f=None,
+                    vlim=(-1500, 1500), nv=301, fit_halfwidth=350.0,
+                    exclude=None, n_iter=3):
+    """Radial velocity per spectrum by cross-correlation against a template.
+
+    More robust than a centroid on a broad, noisy line: it uses the whole profile
+    rather than the flux-weighted mean, which on real data is worth roughly a
+    factor of two in precision. If no template is given, the mean of the input
+    spectra is used (self-template -- fine for a relative RV curve, and it makes
+    the systemic velocity meaningless by construction).
+
+    Returns ``(rv, err)`` arrays. ``err`` comes from the curvature of a parabola
+    fitted to the CCF peak, which is an internal precision, not an absolute one.
+
+    TRAP, hit on real LLAMAS data 2026-09-13. If the spectra share a strong STATIC
+    instrumental pattern -- as LLAMAS fibres do, via the additive per-camera floor
+    -- the CCF locks onto that pattern instead of the line and returns near-zero
+    shifts with implausibly small scatter. On J1013 it gave 8.7 km/s of scatter
+    where photon noise alone requires ~240. Synthetic injection tests do not catch
+    this, because synthetic data have no such pattern. Sanity-check every run: the
+    measured scatter must be consistent with the formal errors and with
+    FWHM / (2.355 * per-spectrum S/N). If it is far smaller, prefer a direct
+    per-spectrum line fit, which cannot lock onto a flat pedestal.
+    """
+    import numpy as np
+    grid = np.linspace(vlim[0], vlim[1], nv)
+    prof = []
+    for w, f in zip(waves, fluxes):
+        v = to_velocity(np.asarray(w, float), line0)
+        y = np.asarray(f, float)
+        # `exclude` MUST cover the line: on a broad profile the continuum fit
+        # otherwise runs through the line and subtracts it away. Omitting this
+        # recovered K = 1 km/s from an injected K = 300.
+        y = y - _continuum(v, y, vlim, exclude)
+        g = np.isfinite(v) & np.isfinite(y)
+        prof.append(np.interp(grid, v[g], y[g], left=np.nan, right=np.nan))
+    prof = np.array(prof)
+
+    if template_w is None:
+        tmpl = np.nanmean(prof, axis=0)
+    else:
+        tv = to_velocity(np.asarray(template_w, float), line0)
+        ty = np.asarray(template_f, float)
+        ty = ty - _continuum(tv, ty, vlim, exclude)
+        g = np.isfinite(tv) & np.isfinite(ty)
+        tmpl = np.interp(grid, tv[g], ty[g], left=np.nan, right=np.nan)
+    tmpl = np.nan_to_num(tmpl - np.nanmedian(tmpl))
+
+    dv = grid[1] - grid[0]
+    rv = np.full(len(prof), np.nan)
+    err = np.full(len(prof), np.nan)
+
+    def _measure(tmpl_):
+        out_rv = np.full(len(prof), np.nan)
+        out_er = np.full(len(prof), np.nan)
+        for i, y in enumerate(prof):
+            y = np.nan_to_num(y - np.nanmedian(y))
+            cc = np.correlate(y, tmpl_, mode="same")
+            lags = (np.arange(cc.size) - cc.size // 2) * dv
+            k = int(np.nanargmax(np.where(np.abs(lags) <= fit_halfwidth, cc, -np.inf)))
+            if k <= 0 or k >= cc.size - 1:
+                continue
+            y0, y1, y2 = cc[k - 1], cc[k], cc[k + 1]
+            den = (y0 - 2 * y1 + y2)
+            shift = 0.5 * (y0 - y2) / den if den != 0 else 0.0
+            out_rv[i] = lags[k] + shift * dv
+            off = np.abs(lags) > 2 * fit_halfwidth
+            sig = np.nanstd(cc[off]) if off.sum() > 10 else np.nan
+            curv = -den / dv ** 2
+            out_er[i] = np.sqrt(abs(sig / curv)) if (np.isfinite(sig) and curv > 0) else np.nan
+        return out_rv, out_er
+
+    # Iterate: a self-template built from spectra that are MOVING is smeared, and
+    # cross-correlating against a smeared template biases the amplitude toward
+    # zero (injected K = 300 came back as 104). Shifting each spectrum to rest and
+    # restacking sharpens the template and removes most of that bias.
+    for _ in range(max(1, int(n_iter))):
+        rv, err = _measure(tmpl)
+        if n_iter <= 1:
+            break
+        shifted = []
+        for i, y in enumerate(prof):
+            if not np.isfinite(rv[i]):
+                continue
+            shifted.append(np.interp(grid, grid - rv[i], np.nan_to_num(y),
+                                     left=np.nan, right=np.nan))
+        if len(shifted) < 3:
+            break
+        new_t = np.nanmean(np.array(shifted), axis=0)
+        tmpl = np.nan_to_num(new_t - np.nanmedian(new_t))
+    return rv, err
+
+
+def _unused_legacy_loop(prof, tmpl, grid, dv, fit_halfwidth):
+    rv = np.full(len(prof), np.nan); err = np.full(len(prof), np.nan)
+    for i, y in enumerate(prof):
+        y = np.nan_to_num(y - np.nanmedian(y))
+        cc = np.correlate(y, tmpl, mode="same")
+        lags = (np.arange(cc.size) - cc.size // 2) * dv
+        m = np.abs(lags) <= fit_halfwidth + abs(vlim[0]) * 0
+        k = int(np.nanargmax(np.where(np.abs(lags) <= fit_halfwidth, cc, -np.inf)))
+        if k <= 0 or k >= cc.size - 1:
+            continue
+        # parabola through the three points about the peak
+        y0, y1, y2 = cc[k - 1], cc[k], cc[k + 1]
+        den = (y0 - 2 * y1 + y2)
+        shift = 0.5 * (y0 - y2) / den if den != 0 else 0.0
+        rv[i] = lags[k] + shift * dv
+        # noise on the CCF away from the peak sets the peak-location error
+        off = np.abs(lags) > 2 * fit_halfwidth
+        sig = np.nanstd(cc[off]) if off.sum() > 10 else np.nan
+        curv = -den / dv ** 2
+        err[i] = np.sqrt(abs(sig / curv)) if (np.isfinite(sig) and curv > 0) else np.nan
+    return rv, err

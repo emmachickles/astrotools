@@ -184,7 +184,7 @@ def find_ps_id(ra: float, dec: float,
                 src_ra = np.array(f["data"]["sources"]["ra"])
                 src_dec = np.array(f["data"]["sources"]["decl"])
                 cos_dec = np.cos(np.deg2rad(dec))
-                dist = np.sqrt((src_ra - ra) ** 2 + ((src_dec - dec) * cos_dec) ** 2)
+                dist = np.sqrt(((src_ra - ra) * cos_dec) ** 2 + (src_dec - dec) ** 2)
                 nearest = int(np.argmin(dist))
                 ps_id = int(f["data"]["sources"][nearest]["gaia_id"])
                 offset = float(dist[nearest] * 3600.0)

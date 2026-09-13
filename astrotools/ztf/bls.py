@@ -212,8 +212,8 @@ def lookup_period(
             df = pd.read_csv(path, sep=r"\s+", header=None, names=col_names)
         except Exception:
             continue
-        dist_deg = np.sqrt((df["ra"] - ra) ** 2
-                           + ((df["dec"] - dec) * cos_dec) ** 2)
+        dist_deg = np.sqrt(((df["ra"] - ra) * cos_dec) ** 2
+                           + (df["dec"] - dec) ** 2)
         idx = dist_deg.idxmin()
         if dist_deg[idx] < best_dist:
             best_dist = float(dist_deg[idx])
